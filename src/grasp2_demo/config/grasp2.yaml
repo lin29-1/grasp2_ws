@@ -1,0 +1,249 @@
+# =============================================================================
+# grasp2_demo 全部参数（逐行中文注释）
+# 默认 ROS 命名空间：/grasp2；机械臂 TF：world -> base_link（MoveIt 原生帧）
+# 相机命名空间：/grasp2_camera；TF：grasp2_camera_color_optical_frame
+# =============================================================================
+
+/grasp2/vision_node:
+  ros__parameters:
+    # ---- 模型、权重、标定（空串=自动使用工作空间根下的默认文件）----
+    yolo_model: ''  # YOLO-seg 权重路径；空串=自动使用 WS/models/best.pt
+    graspnet_weights: ''  # GraspNet 权重；空串=WS/weights/checkpoint-rs.tar
+    hand_eye_file: ''                 # calib/hand_eye.yaml，T_flange_cam 格式
+
+    # ---- YOLO 分割 ----
+    target_classes: ''                # 逗号分隔类名，如 "test_tube,red_block"；空=全部
+    conf_min: 0.45  # YOLO 置信度下限
+    yolo_device: auto                 # auto / cpu / cuda:0
+    yolo_imgsz: 640  # YOLO 推理输入尺寸
+    mask_dilate_px: 20                # 掩码外扩，保留物体边缘接触区点云；YOLO 几何优先用原始掩码，点不足才回退外扩
+    # 检测调度已改为“跑完一轮再按实测耗时排下一轮”，不再是钉死频率的固定定时器。
+    detect_period: 0.50             # 节拍上限：即使上一轮很慢，最多也只隔 0.5s 再跑（最慢档）
+    detect_min_period: 0.20         # 节拍下限：实测单轮 ~0.2s * backoff1.35 ≈ 0.27s → 约 3.7Hz
+    detect_backoff: 1.35            # 下一轮延迟 = 上一轮耗时EMA * 此系数（留出空闲，防饥饿）
+    detect_ema_alpha: 0.3           # 耗时滑动平均系数
+    detect_adaptive: true           # true=自适应节拍；false=固定按 detect_period（回退老行为）
+    log_period: 0.5                 # “耗时=/节拍=”INFO 日志限流秒数，0=每轮都打
+    rgb_max_age_s: 1.0            # RGB-D 帧断流超过此秒数即停止发布抓取目标（安全保护）
+
+    # ---- GraspNet ----
+    use_graspnet: true                 # false=完全关闭 GraspNet，只用 YOLO 分割点云做正上方几何抓取
+    num_view: 300  # GraspNet 视点采样数
+    num_point: 20000  # 送入网络的点云采样点数
+    collision_thresh: 0.01            # 夹爪与全场景点云碰撞阈值；-1=关闭
+    voxel_size: 0.01  # 碰撞检测体素边长（m）
+    top_k: 80                          # 每实例交给后处理的候选数（与已验证的默认值一致）
+    graspnet_device: auto  # auto / cpu / cuda:0
+
+    # ---- 抓取候选过滤与优先策略 ----
+    score_min: 0.05  # GraspNet 原始分下限
+    enable_topdown_fallback: true      # GraspNet 候选全部被倾角/碰撞/IK 淘汰时，用本实例点云
+                                      # 构造正上方抓取作为最小演示兜底；不需要可设 false
+    fallback_score: 0.10              # 兜底候选的显示/排序分数，低于正常 GraspNet 常见分数
+    fallback_width_margin: 0.015      # 点云跨度 + 余量作为兜底夹爪开度
+    fallback_min_width: 0.040        # 3~5cm 小物体也能先张开到足够宽度
+    fallback_depth_m: 0.030  # 正上方兜底时的夹爪深度（m）
+    width_min: 0.015                  # 单位米
+    width_max: 0.095                  # Piper 夹爪全行程 0.10m，留 5mm 余量
+    max_tilt_deg: 90.0                # 接近轴与竖直向下夹角上限：
+                                      # 0=仅垂直，60=斜抓，90=可水平侧抓，>90=可从下往上
+                                      # 默认 90：不强制垂直，但不接受从下往上穿
+    tilt_penalty_weight: 0.35         # 有效分 = GraspNet分 - 此权重*(tilt/max_tilt)
+                                      # 用“软偏好”尽量从物体上面抓，而不是硬拒绝侧抓
+    yaw_align_max_deg: 180.0          # 绕接近轴对齐当前腕角的范围；非对称物体可设 0~30
+    yaw_penalty_weight: 0.20          # 偏好腕部转角小的候选，减少路径扫掠
+    recenter_grasp: true              # 顶抓时把中心对到物体点云中部，纠 GraspNet 偏顶缘
+    grasp_offset_base: [0.0, 0.0, 0.02] # base 系抓取点补偿，仅用于标定残差微调
+
+    # ---- Piper 抓取几何 ----
+    tcp_offset_z_m: 0.125             # 抓取中心 TCP 到法兰沿 +Z 的距离（指尖 0.1425 - 指间夹持段 ~0.0175）
+    finger_tip_offset_m: 0.1425       # 指尖到法兰距离（URDF：0.0045+0.138）
+    finger_half_span_m: 0.05          # 两指开合半跨距
+    finger_low_z_margin_m: 0.010      # 倾斜时指尖网格比理论尖点更低，保守扣除
+    table_z_m: 0.0                    # 桌面在 base_link/world 下的高度
+    tip_clearance: 0.005              # 尽量让最低指尖高于桌面
+    max_lift_above_obj_top_m: 0.025   # 短物体允许 TCP 抬到物体顶以上此值，使物体夹在指垫区
+
+    # ---- 工作空间与 IK 可达性 ----
+    ws_box: [0.05, 0.65, -0.50, 0.50, 0.0, 0.65]       # 最终目标许可盒
+    path_box: [-0.05, 0.70, -0.60, 0.60, 0.0, 0.70]   # 中间路径许可盒（z 不进入桌面以下）
+    ik_pos_tol: 0.008                 # IK 验收位置误差（米）
+    ik_ang_tol_deg: 3.0               # IK 验收姿态误差（度）
+    ik_check_max: 8                   # 每个实例最多尝试几个候选做 IK
+    ik_allow_numerical_fallback: false # 视觉过滤只用解析IK（快）；执行端仍开启数值兜底
+    check_pre_approach: true          # 同时检查 pre-grasp 是否可达
+    approach_check_dist: 0.08         # 与执行节点 approach_dist 保持一致
+    fallback_joints_deg: [0.0, 90.0, -70.0, 0.0, 65.0, 0.0]  # 无反馈/视觉预筛使用的参考姿态（度）
+
+    # ---- 话题与 TF ----
+    base_frame: base_link  # 基座坐标系
+    camera_frame: grasp2_camera_color_optical_frame  # 相机彩色光学坐标系
+    image_topic: /grasp2_camera/color/image_raw  # 彩色图话题
+    depth_topic: /grasp2_camera/depth/image_raw  # 对齐深度话题（16UC1 毫米）
+    camera_info_topic: /grasp2_camera/color/camera_info  # 彩色内参话题
+    depth_info_topic: /grasp2_camera/depth/camera_info  # 深度内参话题（软件 D2C 用）
+    extrinsics_topic: /grasp2_camera/depth_to_color  # depth→color 外参话题
+    point_cloud_topic: /grasp2_camera/depth_registered/points  # 驱动发布的彩色点云话题
+    flange_pose_topic: /grasp2/feedback/tcp_pose  # 法兰反馈位姿话题（tcp_offset=0）
+    joint_states_topic: /grasp2/feedback/joint_states  # 关节反馈话题
+    exec_state_topic: /grasp2/exec_state  # 执行状态话题（执行中暂停检测/发布）
+    flange_pose_max_age: 3.0          # 视觉单线程推理约1~2s，期间臂不运动，3s足够旧
+    pause_during_grasp: true           # 执行中不检测（相机在手上移动，旧帧无意义）
+    publish_tf: true  # 发布 base_link→相机 TF
+    publish_markers: true  # 发布 3D 抓取 Marker
+    publish_debug: true  # 发布 2D 调试图
+    publish_seg: true  # 发布 YOLO 分割图
+    scene_cloud_max_hz: 5.0            # Python 点云变换限流，降低 CPU 占用。
+                                    # 驱动彩色点云本身 ~100MB/s，是单机 DDS 最大带宽项；
+                                    # 想再省 CPU/内存带宽可降到 2.0，或 RViz 直接关掉该显示。
+
+/grasp2/arm_node:
+  ros__parameters:
+    # 话题相对 /grasp2：tcp_pose / grasp_info / trigger / feedback/* / control/*
+    target_topic: tcp_pose  # 抓取 TCP 目标话题（相对 /grasp2）
+    info_topic: grasp_info  # 视觉 grasp_info 话题
+    trigger_topic: trigger  # 手动触发话题
+    flange_feedback_topic: feedback/tcp_pose  # 法兰反馈位姿话题
+    joint_feedback_topic: feedback/joint_states  # 关节反馈话题
+    arm_status_topic: feedback/arm_status  # 机械臂诊断状态话题
+    exec_state_topic: exec_state  # 执行状态话题（执行中暂停检测/发布）
+
+    # ---- 安全开关 ----
+    auto_execute: false                # false=必须手动 trigger；true=收到目标就抓（慎用）
+    dry_run: false                     # launch 会覆盖；allow_motion=false 默认强制为 true
+    require_exclusive_can: true         # 其他工作空间驱动在跑时拒绝动臂（强烈建议保持 true）
+    auto_cooldown_s: 1.0               # 一轮抓取结束后到下一次自动触发的等待；1s 保持连续节拍。这是整条
+                                        # 流水线里最大的一段纯等待（占总周期约25%）。
+                                        # 想直接调小前务必先确认：place_pose 的 +Z 法线
+                                        # 不要指向工作区，否则相机在放置位会看见已放好的
+                                        # 物体，导致原地反复抓取。
+    target_max_age_s: 5.0              # 与视觉实际推理周期兼容，避免手动触发总是过期
+    feedback_max_age_s: 1.0  # 运动前要求的反馈新鲜度（s）
+
+    # ---- 几何 ----
+    base_frame: base_link  # 基座坐标系
+    tcp_offset_z_m: 0.125  # 抓取中心 TCP 到法兰沿 +Z 的距离（m）
+    finger_tip_offset_m: 0.1425  # 指尖到法兰距离（m）
+    finger_half_span_m: 0.05  # 两指开合半跨距（m）
+    finger_low_z_margin_m: 0.010  # 倾斜时指尖网格的保守高度余量（m）
+    max_tilt_deg: 90.0  # 接近轴相对竖直向下的最大倾角（度）
+
+    # ---- 动作序列 ----
+    go_ready_first: false              # true=每次抓起前先回固定待命；false=直接从当前姿态出发
+    return_to_start: true              # 放置释放后回到触发前姿态
+    ready_joints_deg: [0.0, 90.0, -70.0, 0.0, 65.0, 0.0]  # 待命/无反馈时的 6 关节角（度）
+    hover_dist: 0.12                   # 仅旧分段模式：目标正上方高度
+    approach_dist: 0.08                # 仅旧分段模式：沿接近轴后退的 pre-grasp 距离
+    approach_segments: 1               # 仅旧分段模式：接近轴下探段数
+    lift_dist: 0.12                    # 夹住后沿 base +Z 抬起；竖直姿态不可达时自动带小倾角/缩短
+    place_pose: [0.30, 0.0, 0.04, 180.0, 0.0, 180.0]  # 放置 TCP 位姿 [x,y,z,roll,pitch,yaw]（m/度）
+                                      # 抓取后移到的 TCP 位姿 [x,y,z,roll,pitch,yaw]，米/度
+                                      # pitch=0 → 夹爪轴竖直向下；x/y 为落点，z 见下
+    place_z_follow_grasp: true         # true=放置 z 跟随抓取时 TCP 高度（物体放回同一支撑面/桌面），
+                                      #      不依赖物体高度；false=固定用 place_pose 的 z
+    place_z_clearance_m: 0.003         # 跟随抓取高度时再抬高一点轻放（m）
+    place_hover_dist: 0.08             # 放置点正上方悬停距离；先悬停再笛卡尔竖直下放/抬起
+
+    # ---- 夹爪 ----
+    gripper_open_margin: 0.02  # 张爪宽度比预测宽度多留的余量（m）
+    gripper_max_width: 0.10  # 夹爪最大开度（m）
+    gripper_close_width: 0.0           # 0=力限闭合到底，夹到物体即停
+    gripper_release_width: 0.09  # 释放时张开的宽度（m）
+    gripper_force: 1.5                 # N，Piper 夹爪范围 0.5~3.0
+    gripper_wait_s: 3.0                 # 闭爪“等夹爪回报到位”的上限（不再是固定盲等）。
+                                        # 实测：夹到物体约 1.06s 即确认并抬起（旧固定值 1.58s），
+                                        # 且真的等到夹住才抬，不再“等满就抬”。
+                                        # 若某轮始终无确认，会等满本值再走（并打 WARN）。
+    grip_min_wait_s: 0.55               # 闭爪最短等待，覆盖夹爪 0.3s 力斜坡，避免误读上一条状态
+    gripper_open_settle_s: 0.10         # 张爪最短等待；直达模式还会等实际宽度到位
+    gripper_open_confirm_tol_m: 0.004   # 直达模式等待张爪宽度到位的容差
+    gripper_release_settle_s: 0.70      # 释放后至少等指尖脱离物体，再移动（防刮碰）
+    gripper_confirm_abort: false        # true=闭爪超过上限仍无确认则中止本轮（更安全，更慢）
+    exec_rate_hz: 50.0                  # 执行状态机频率；20Hz 时 stable_s 仅 8 个采样点，偏粗
+
+    # ---- 到位判定与安全 ----
+    joint_tol_deg: 2.0                # 到位判定容差；加大到 2.5 约省 0.1~0.2s/步，代价是终点重复精度变差
+    stable_s: 0.25  # 到位后需保持稳定的时间（s）
+    move_timeout_s: 45.0  # 单步运动超时（s）
+    ws_box: [0.05, 0.65, -0.50, 0.50, 0.0, 0.65]  # 最终抓取位姿许可盒 [xmin,xmax,ymin,ymax,zmin,zmax]
+    path_box: [-0.05, 0.70, -0.60, 0.60, 0.0, 0.70]  # 中间路径许可盒（略宽于 ws_box，且不进入桌面下）
+    table_z_m: 0.0  # 桌面高度（base/world 系，m）
+    tip_clearance_m: 0.005             # 终点夹爪碰撞网格最低点高于 table_z 的余量
+    max_lift_above_obj_top_m: 0.025    # 与视觉节点一致
+    path_tip_margin_m: 0.0             # 中间路径指尖余量；现场安全可调 0.005~0.015
+    ik_pos_tol: 0.008  # 解析 IK 位置容差（m）
+    ik_ang_tol_deg: 3.0  # 解析 IK 姿态容差（度）
+    ik_continuity_max_deg: 120.0      # 相邻端点 IK 分支最大关节变化，防止腕部翻支
+
+    # ---- MoveIt 2 路径规划（默认开启） ----
+    use_moveit: true                   # launch 会覆盖；切换需重启（决定是否启动 MoveIt 栈）
+    plan_only: false                   # launch 会覆盖；需重启（同时门控驱动使能/执行）
+    moveit_base_frame: world           # MoveIt 规划帧(world->base_link 为恒等固定关节)
+    moveit_link_name: link6            # MoveIt 姿态/笛卡尔目标 link（SRDF arm 组内）
+    moveit_move_action: move_action  # MoveGroup 规划 action 名（相对 /grasp2）
+    moveit_execute_action: execute_trajectory  # MoveIt 轨迹执行 action 名
+    moveit_scene_service: apply_planning_scene  # ApplyPlanningScene 服务名
+    moveit_cartesian_service: compute_cartesian_path  # ComputeCartesianPath 服务名
+    moveit_planner_id: RRTConnect      # 可填 RRTConnect / RRTstar / PRMstar / RRT / PRM
+    moveit_num_planning_attempts: 8  # OMPL 规划尝试次数
+    moveit_allowed_planning_time: 2.5  # 位姿无 IK 时不要等待 8s；正常规划通常 <0.2s
+    moveit_velocity_scale: 0.15        # launch 按 speed_percent/100 覆盖
+    moveit_accel_scale: 0.15  # MoveIt 加速度缩放，launch 按 speed_percent/100 覆盖
+    moveit_direct_grasp: true          # 纯 MoveIt：位姿目标 IK+规划直接到抓取位，不构造 hover/pre-grasp
+    moveit_goal_pos_tol_m: 0.003       # MoveIt 位姿目标位置约束半径（m），避免取球面下沿
+    moveit_goal_ang_tol_deg: 2.0       # MoveIt 位姿目标姿态容差（度）
+    moveit_use_cartesian: true         # 仅 moveit_direct_grasp=false 的旧分段模式使用
+    moveit_cart_step: 0.005            # 笛卡尔 waypoint 间距（m）
+    moveit_cart_fraction_min: 0.95     # 完成率低于此值回退 OMPL
+    moveit_cart_timeout_s: 15.0  # 笛卡尔路径服务超时（s）
+    moveit_plan_timeout_s: 20.0  # OMPL 规划超时（s）
+    moveit_joint_goal_tol: 0.01        # OMPL 关节目标容差（rad），尽量贴合端点以保持路径连续
+    moveit_scene_ready_s: 8.0  # 等待规划场景服务就绪的时间（s）
+    table_box_size: [0.70, 1.20, 0.05] # x 从 0.06m 开始：覆盖整个抓取区但避开 base_link
+    table_box_center_x: 0.41  # 桌面碰撞盒中心 X（m）
+    table_drop: -0.003                 # 负值=盒顶高于 table_z 3mm，防止直达路径贴近/压到桌面
+    object_pad_xy: 0.01                # 物体碰撞盒 XY 外扩
+    object_top_extra: 0.01             # 物体碰撞盒顶略高于估计物顶
+
+    # ---- MoveIt 规划路径在 RViz 中显示 ----
+    show_planned_path: true            # 发布 /grasp2/planned_path（MarkerArray）
+    planned_path_topic: planned_path  # 规划路径 Marker 话题（相对 /grasp2）
+    planned_path_line_width: 0.01     # 折线宽度（m）
+    planned_path_max_points: 2000      # 单段轨迹最多采样点
+    planned_path_color: [0.10, 0.85, 1.0, 0.95]            # OMPL 路径：青色
+    planned_path_cartesian_color: [1.0, 0.60, 0.10, 0.95]  # 笛卡尔下探/提升：橙色
+
+/grasp2/moveit_bridge:
+  ros__parameters:
+    action_ns: arm_controller/follow_joint_trajectory  # FollowJointTrajectory 动作命名空间
+    control_topic: control/move_j      # MoveJ 关节流（频率由 ctrl_rate 决定）；模式帧由 agx_arm_ctrl 去重
+    feedback_topic: feedback/joint_states  # 关节反馈话题
+    ctrl_rate: 50.0                    # 关节流频率（50Hz 为实测丝滑的基线；100Hz 反而更抖）
+    max_step_deg: 3.0                  # 单拍最大跳变（50Hz×3°=150°/s 上限），超限统一时间缩放
+    use_velocity: true                 # 使用 MoveIt 轨迹自带速度做三次 Hermite 插值
+    smooth_enabled: false              # 重采样后做零相位 Savitzky-Golay 平滑；默认关（真机 A/B 后决定）
+    smooth_window_s: 0.12              # 平滑窗口时长（秒）；越大越顺但偏离原路径越多
+    smooth_polyorder: 3                # 平滑多项式阶数
+    smooth_max_dev_deg: 1.0            # 平滑相对原轨迹允许的最大关节偏差（度）；超限自动回缩
+    start_blend_s: 0.20                # 首点与当前反馈不一致时的平滑起步时长
+    start_blend_min_deg: 0.2           # 小于该偏差直接吸收，不额外插入起步段
+    start_tolerance_deg: 12.0          # 首点与当前反馈超过该偏差则拒绝执行
+    feedback_max_age_s: 1.0            # 执行前要求的关节反馈新鲜度
+    max_time_scale: 3.0                # 单拍步长超限时允许的最大时间缩放
+    wait_for_convergence: false        # false=命令下发完即返回，最终收敛交给 arm_node 闭环
+    completion_drain_s: 0.10           # 最后一条命令后的排空时间
+    pos_tol_deg: 2.0                   # 仅 wait_for_convergence=true 时使用
+    stable_s: 0.3  # 到位后需保持稳定的时间（s）
+    settle_timeout_s: 10.0  # 仅 wait_for_convergence=true 时等待收敛的超时（s）
+    timeout_scale: 2.5                 # 执行超时 = 轨迹时长 * 该系数 + 3s（再 + 已顺延时间）
+
+/grasp2/gripper_node:
+  ros__parameters:
+    can_port: can0  # SocketCAN 接口名
+    close_speed_mm_s: 60.0  # 闭爪虚拟目标推进速度（mm/s）
+    open_speed_mm_s: 80.0  # 张爪虚拟目标推进速度（mm/s）
+    close_force_n: 1.5  # 闭爪夹紧力（N）
+    hold_force_n: 0.8  # 闭合后保持力（N）
+    open_force_n: 2.0  # 张爪力（N）
+    force_ramp_s: 0.3  # 夹紧力从 0.3N 爬升到目标的时间（s）
+    rate_hz: 200.0  # 0x159 控制帧发送频率（Hz）

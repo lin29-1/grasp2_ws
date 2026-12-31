@@ -1,0 +1,31 @@
+# ROS 2 / colcon 编译与运行产物
+build/
+install/
+log/
+Log/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
+
+# 本地环境与编辑器
+.vscode/
+.idea/
+.venv/
+*.swp
+*.swo
+*~
+*.tmp
+.DS_Store
+Thumbs.db
+
+# 标定/调试备份（保留当前 calib/hand_eye.yaml，不提交历史 .bak 文件）
+calib/*.bak_*
+*.bak
+*.orig
+*.rej
+*.log
+
+# 运行结果
+results/

@@ -1,0 +1,156 @@
+# =============================================================================
+# 眼在手上（eye-in-hand）手眼标定结果（由标定脚本自动生成）
+# T_flange_cam：相机彩色光学系相对 Piper 法兰系的 4x4 齐次变换
+# 相机光学系约定：X 右 / Y 下 / Z 前；平移单位为米
+# 字段说明与校验方法见 calib/README.md，不要手工修改矩阵数值
+# =============================================================================
+
+session: hp67
+mode: eye_in_hand
+solved_at: '2026-12-25 15:01:11'
+n_samples: 26
+method: horaud
+orientation: A/C/X
+refined: true
+refined_ba: false
+ba:
+  ok: null
+  accepted: null
+  rms_px: null
+  rms_coord_px: null
+  max_px: null
+  n_obs_groups: null
+  n_corners: null
+  iters: null
+  shift_mm: null
+  outlier_ratio: null
+  sigma_trans_mm: null
+  sigma_rot_deg: null
+  n_seeds: null
+# 标定质量指标（重投影误差、板-臂一致性、留一法漂移等）
+quality:
+  board_mm: 5.328460815460169
+  board_deg: 0.6517364097356928
+  reproj_px: 0.2281461538461538
+  min_rel_rot_deg: 0.02839753932946411
+  axis_rank: 3
+  axis_coverage:
+  - 99.4
+  - 100.0
+  - 98.3
+  loo_max_mm: 3.404011972292471
+  method_spread_mm: 1.0025335140516096
+  gate_level: 2
+  gate_msgs:
+  - 'warn: 板-臂链一致性误差 5.3 mm 偏大（板飘/支架或线缆形变/手托抖/臂滑移都会触发，不一定是碰了板）'
+  - 'fail: 最小组间姿态差 0.0° < 12.0°：有两组朝向几乎相同，欠约束'
+  - 'warn: 留一法最大漂移 3.4 mm，可用但建议补采'
+  board_median_mm: 2.488072932855747
+  board_p95_mm: 4.27394540670176
+  reproj_median_px: 0.22644999999999998
+  reproj_p95_px: 0.271525
+  reproj_max_px: 0.2749
+  sync_ms: 2.5836538461538456
+  sync_max_ms: 2.867
+  inlier_ratio: 1.0
+  ba_rms_px: null
+  ba_max_px: null
+  ba_outlier_ratio: null
+  sigma_trans_mm: null
+  sigma_rot_deg: null
+  rot_sigma_min: 1.2897834658766254
+  rot_cond: 1.429609622908659
+  gate_profile: standard
+  method_consensus: true
+  consensus_methods:
+  - tsai
+  - park
+  - horaud
+  - daniilidis
+  isolated_methods: []
+translation_mm:
+- -63.922
+- 2.648
+- 41.896
+rpy_deg:
+- -19.4883
+- 0.1989
+- -91.6503
+quat_xyzw:
+- 0.11671426
+- -0.12257968
+- 0.70666369
+- -0.68700686
+marker_mm_used: 11.25
+dictionary: 5x5_100
+marker_id: 0
+board_type: charuco
+squares_x: 12
+squares_y: 9
+square_mm: 15.0
+width: null
+height: null
+camera_calib: null
+# 相机彩色光学系相对法兰系的 4x4 齐次变换（核心结果）
+T_flange_cam:
+- - -0.028798707
+  - 0.94235202
+  - 0.333381622
+  - -0.063921601
+- - -0.999579206
+  - -0.025991589
+  - -0.012878222
+  - 0.002648383
+- - -0.0034707
+  - -0.333612213
+  - 0.942704008
+  - 0.041896155
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+# 标定板相对基座的 4x4 齐次变换（辅助诊断用）
+T_board_base:
+- - 0.010579233
+  - -0.999939642
+  - -0.002965143
+  - 0.38108213
+- - -0.999930129
+  - -0.010563399
+  - -0.005305766
+  - 0.01912486
+- - 0.005274123
+  - 0.003021066
+  - -0.999981528
+  - -0.001147304
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+kept_samples:
+- 1
+- 2
+- 3
+- 4
+- 5
+- 6
+- 7
+- 8
+- 9
+- 10
+- 11
+- 12
+- 13
+- 14
+- 15
+- 16
+- 17
+- 18
+- 19
+- 20
+- 21
+- 22
+- 23
+- 24
+- 25
+- 26

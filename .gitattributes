@@ -1,0 +1,28 @@
+# 自研代码/文档统一使用 LF，避免跨平台换行差异
+setup.bash text eol=lf
+scripts/* text eol=lf
+src/grasp2_demo/** text eol=lf
+docs/** text eol=lf
+calib/* text eol=lf
+README.md text eol=lf
+THIRD_PARTY.md text eol=lf
+LICENSE text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# 第三方组件保留上游原始换行与字节内容
+src/OrbbecSDK_ROS2/** -text
+src/agx_arm_ros/** -text
+third_party/** -text
+
+# 二进制资产（Git 不做行尾转换/文本 diff）
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pt binary
+*.tar binary
+*.npz binary
+*.stl binary
+*.dae binary
+*.so binary
+*.so.* binary

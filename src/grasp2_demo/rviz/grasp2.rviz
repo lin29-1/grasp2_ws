@@ -1,0 +1,131 @@
+# =============================================================================
+# grasp2 RViz 配置
+# Fixed Frame: base_link
+# 显示：Piper+夹爪模型、彩色点云(已转到基座系)、抓取候选 marker、
+#      /grasp2/planned_path MoveIt 规划路径（青色 OMPL / 橙色笛卡尔）、
+#      /grasp2/tcp_pose 目标姿态、相机原图、YOLO 分割、夹爪叠加图。
+# =============================================================================
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/RobotModel
+      Name: Piper
+      Enabled: true
+      # 使用 URDF 原生 world/base_link 帧（与 MoveIt 规划模型一致）。
+      Description Source: Topic
+      Description Topic:
+        Value: /grasp2/robot_description
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Alpha: 1.0
+      Visual Enabled: true
+      Collision Enabled: false
+      Show Axes: false
+      Show Trail: false
+      Links:
+        All Links Enabled: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Link Tree Style: Links in Alphabetic Order
+    # TF 坐标轴默认不显示：Piper 每个关节都有一组坐标系轴，叠在一起会遮住
+    # 机器人模型。需要检查 TF 时可在 Displays 面板手动 Add → TF。
+    - Class: rviz_default_plugins/PointCloud2
+      Name: SceneCloud
+      Enabled: true
+      Topic:
+        Value: /grasp2/scene_cloud_base
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Style: Points
+      Size (Pixels): 2
+      Color Transformer: RGB8
+    - Class: rviz_default_plugins/MarkerArray
+      Name: GraspCandidates
+      Enabled: true
+      Topic:
+        Value: /grasp2/markers
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/MarkerArray
+      Name: PlannedPath
+      Enabled: true
+      Topic:
+        Value: /grasp2/planned_path
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Pose
+      Name: TcpTarget
+      Enabled: true
+      Topic:
+        Value: /grasp2/tcp_pose
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Shape: Axes
+      Axes Length: 0.07
+      Axes Radius: 0.006
+    - Class: rviz_default_plugins/Image
+      Name: CameraColor
+      Enabled: true
+      Topic:
+        Value: /grasp2_camera/color/image_raw
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Image
+      Name: GraspOverlay
+      Enabled: true
+      Topic:
+        Value: /grasp2/debug_image
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Image
+      Name: YoloSeg
+      Enabled: true
+      Topic:
+        Value: /grasp2/seg_image
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: base_link
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.4
+      Focal Point:
+        X: 0.3
+        Y: 0.0
+        Z: 0.15
+      Name: Current View
+      Pitch: 0.5
+      Yaw: 3.416
+Window Geometry:
+  Height: 900
+  Width: 1400
+  X: 100
+  Y: 100
