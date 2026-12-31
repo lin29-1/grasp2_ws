@@ -699,7 +699,7 @@ Dabai DC1 彩色/深度图和当时法兰位姿；移动相机安装后该样例
 `.gitattributes`（统一文本换行、标记二进制资产）。首次推送示例：
 
 ```bash
-git remote add origin git@github.com:1PengYuyan1/grasp2_ws.git
+git remote add origin git@github.com:lin29-1/grasp2_ws.git
 git push -u origin main
 ```
 
