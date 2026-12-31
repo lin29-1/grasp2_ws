@@ -164,6 +164,8 @@ class ArmNode(Node):
         # 注意 Piper J5 只有 ±70°：竖直向下可达的最高 TCP z≈0.12m，再高就会被逼出倾角。
         p('place_pose', [0.30, 0.0, 0.04, 180.0, 0.0, 180.0])
         p('place_z_follow_grasp', True)    # true=放置 z 跟随抓取 TCP 高度（放回桌面/同一支撑面）
+        p('place_keep_grasp_orientation', False)  # true=放置时保持抓取姿态（不强制转回竖直）；
+                                            # 斜抓时强制转竖直会把物体掰歪、放下来就倒
         p('place_z_clearance_m', 0.003)    # 跟随抓取高度时再抬高的轻放余量（m）
         p('place_hover_dist', 0.08)        # 放置点正上方悬停距离：先到悬停位，再笛卡尔竖直下放
 
@@ -545,11 +547,17 @@ class ArmNode(Node):
         高度，所以放回同一支撑面时 TCP 回到同一高度即可，不需要知道物体多高
         （试管抓的是盖，方块抓的是侧/顶，都通用）。再留 place_z_clearance_m 的
         轻放余量；同时不低于“指尖刚好不穿桌”的最低高度。
+
+        place_keep_grasp_orientation=true 时放置沿用抓取时的姿态（不强制转回
+        place_pose 的 rpy）：GraspNet 斜抓时若摆放被掰回竖直，物体会跟着歪同样
+        角度，落地就倒；保持抓取姿态才能原样放回。
         """
         v = [float(x) for x in self.g('place_pose')]
         T = np.eye(4)
         T[:3, :3] = rpy_to_matrix(math.radians(v[3]), math.radians(v[4]), math.radians(v[5]))
         T[:3, 3] = v[:3]
+        if T_grasp_tcp is not None and bool(self.g('place_keep_grasp_orientation')):
+            T[:3, :3] = np.asarray(T_grasp_tcp[:3, :3], dtype=np.float64).copy()
         if T_grasp_tcp is not None and bool(self.g('place_z_follow_grasp')):
             inset = float(self.g('finger_tip_offset_m')) - float(self.g('tcp_offset_z_m'))
             floor_z = (float(self.g('table_z_m')) + inset

@@ -138,16 +138,9 @@ Piper 法兰原点在抓持中心沿 TCP 的 `-Z` 方向 `d` 米处：
 T_base_flange_target = T_base_tcp @ Trans(0, 0, -d)
 ```
 
-`d = tcp_offset_z_m` 是配置项。URDF 指尖距法兰约
-`0.0045 + 0.138 = 0.1425m`：
-
-- `grasp_profile:=standard`（默认）：`d = 0.125m`，抓持中心距指尖约 17.5mm，
-  适合把物体夹在两指较长的指垫段中；
-- `grasp_profile:=fingertip`（瓶盖）：`d = 0.138m`，抓持中心距指尖约 4.5mm，
-  配合小开度、3mm 离桌余量和 ≤45° 接近，实现指端夹住瓶盖侧壁。
-
-覆盖档位于 `config/fingertip.yaml`，launch 把它同时传给 `vision_node`、`arm_node`
-和 `gripper_node`，保证 `T_base_flange` 换算、路径防穿桌和夹持力使用同一组参数。
+`d = tcp_offset_z_m` 是配置项（默认 `0.125m`）。URDF 指尖距法兰约
+`0.0045 + 0.138 = 0.1425m`，所以抓持中心在指尖上方约 17.5mm，
+适合把物体夹在两指较长的指垫段中。
 
 ### 3.5 手眼标定
 
@@ -174,6 +167,10 @@ T_cam = position_cam_in_flange，R_cam = 相机轴在法兰系下的姿态
    - 若 `use_graspnet=false`：不加载 GraspNet，跳过下面 GraspNet 步骤，直接用
      `cloud_from_depth()` 得到掩码点云，并调用 `_topdown_fallback(source='yolo_geometry')`
      完成正上方几何抓取（顶部中心 + PCA 开合轴 + 点云跨度宽度）；
+   - 属于 `cap_classes`（默认 `test_tube`，当前模型中就是黑色瓶盖）的实例走瓶盖
+     专用估计：中心用 2D 分割掩码质心反投影（黑盖深度稀疏时点云中心会被边缘拉偏），
+     方向/宽度用顶部 `cap_top_face_ratio`（默认 15%）高度带；最后叠加 base 系
+     微调 `cap_grasp_offset_base`（抓太前把 x 调负）；
    - 默认 `use_graspnet=true`：在实例掩码内采样点云送入 GraspNet（聚焦目标）；
    - 另用**全场景点云**做 GraspNet 的碰撞过滤（防止夹爪穿过桌面等未在实例内的表面）；
    - 后处理：碰撞过滤 → NMS → 按分数降序 → 取 `top_k`。

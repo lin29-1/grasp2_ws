@@ -13,10 +13,16 @@
 
     # ---- YOLO 分割 ----
     target_classes: ''                # 逗号分隔类名，如 "test_tube,red_block"；空=全部
-    conf_min: 0.45  # YOLO 置信度下限
+    # ---- YOLO 模式瓶盖抓取（当前 models/best.pt 的 test_tube 标签标的就是黑色瓶盖）----
+    # 想在 YOLO 模式下“只抓瓶盖”，启动时加 target_classes:=test_tube（忽略 red_block 等）。
+    cap_classes: test_tube            # 视为瓶盖的 YOLO 类名，逗号分隔
+    cap_top_face_ratio: 0.15          # 瓶盖只用顶部 15% 高度带估中心/宽度（贴盖顶面，侧面点不拉偏）
+    cap_grasp_offset_base: [0.0, 0.0, 0.0]  # 瓶盖抓取点 base 系微调；抓得太前→x 调负，太后→x 调正
+                                      # （瓶盖默认已改用 2D 掩码质心反投影，不再被稀疏深度边缘拉偏）
+    conf_min: 0.45  # YOLO 置信度
     yolo_device: auto                 # auto / cpu / cuda:0
     yolo_imgsz: 640  # YOLO 推理输入尺寸
-    mask_dilate_px: 20                # 掩码外扩，保留物体边缘接触区点云；YOLO 几何优先用原始掩码，点不足才回退外扩
+    mask_dilate_px: 5                 # 掩码外扩像素数（瓶盖小，20px 会把桌面卷进点云；5px 也能压掉边缘假检）
     # 检测调度已改为“跑完一轮再按实测耗时排下一轮”，不再是钉死频率的固定定时器。
     detect_period: 0.50             # 节拍上限：即使上一轮很慢，最多也只隔 0.5s 再跑（最慢档）
     detect_min_period: 0.20         # 节拍下限：实测单轮 ~0.2s * backoff1.35 ≈ 0.27s → 约 3.7Hz
@@ -37,15 +43,14 @@
 
     # ---- 抓取候选过滤与优先策略 ----
     score_min: 0.05  # GraspNet 原始分下限
-    enable_topdown_fallback: true      # GraspNet 候选全部被倾角/碰撞/IK 淘汰时，用本实例点云
-                                      # 构造正上方抓取作为最小演示兜底；不需要可设 false
+    enable_topdown_fallback: true     # false=只用 GraspNet 抓（候选全被淘汰时只报 NO_GRASP，不再退到正上方兜底）
     fallback_score: 0.10              # 兜底候选的显示/排序分数，低于正常 GraspNet 常见分数
     fallback_width_margin: 0.015      # 点云跨度 + 余量作为兜底夹爪开度
     fallback_min_width: 0.040        # 3~5cm 小物体也能先张开到足够宽度
     fallback_depth_m: 0.030  # 正上方兜底时的夹爪深度（m）
     width_min: 0.015                  # 单位米
     width_max: 0.095                  # Piper 夹爪全行程 0.10m，留 5mm 余量
-    max_tilt_deg: 90.0                # 接近轴与竖直向下夹角上限：
+    max_tilt_deg: 115.0               # 接近轴与竖直向下夹角上限（放宽到 115 允许 GraspNet 侧/下抓候选参与；0=仅垂直，90=到水平）
                                       # 0=仅垂直，60=斜抓，90=可水平侧抓，>90=可从下往上
                                       # 默认 90：不强制垂直，但不接受从下往上穿
     tilt_penalty_weight: 0.35         # 有效分 = GraspNet分 - 此权重*(tilt/max_tilt)
@@ -53,7 +58,8 @@
     yaw_align_max_deg: 180.0          # 绕接近轴对齐当前腕角的范围；非对称物体可设 0~30
     yaw_penalty_weight: 0.20          # 偏好腕部转角小的候选，减少路径扫掠
     recenter_grasp: true              # 顶抓时把中心对到物体点云中部，纠 GraspNet 偏顶缘
-    grasp_offset_base: [0.0, 0.0, 0.02] # base 系抓取点补偿，仅用于标定残差微调
+    grasp_offset_base: [0.012, 0.0, 0.02] # base 系抓取点补偿（GraspNet 斜抓 25.6° 时，盖中心在
+                                      # 盖高处比抓取中心线靠后 ~1.2cm → x 加 0.012 往前提）
 
     # ---- Piper 抓取几何 ----
     tcp_offset_z_m: 0.125             # 抓取中心 TCP 到法兰沿 +Z 的距离（指尖 0.1425 - 指间夹持段 ~0.0175）
@@ -65,14 +71,14 @@
     max_lift_above_obj_top_m: 0.025   # 短物体允许 TCP 抬到物体顶以上此值，使物体夹在指垫区
 
     # ---- 工作空间与 IK 可达性 ----
-    ws_box: [0.05, 0.65, -0.50, 0.50, 0.0, 0.65]       # 最终目标许可盒
+    ws_box: [0.05, 0.65, -0.20, 0.10, 0.0, 0.65]       # 最终目标许可盒（y 上限收到 0.10：挡掉画面左缘 y≈0.17 的误检）
     path_box: [-0.05, 0.70, -0.60, 0.60, 0.0, 0.70]   # 中间路径许可盒（z 不进入桌面以下）
     ik_pos_tol: 0.008                 # IK 验收位置误差（米）
     ik_ang_tol_deg: 3.0               # IK 验收姿态误差（度）
     ik_check_max: 8                   # 每个实例最多尝试几个候选做 IK
     ik_allow_numerical_fallback: false # 视觉过滤只用解析IK（快）；执行端仍开启数值兜底
     check_pre_approach: true          # 同时检查 pre-grasp 是否可达
-    approach_check_dist: 0.08         # 与执行节点 approach_dist 保持一致
+    approach_check_dist: 0.02         # 预接近点 IK 预筛距离；0.08 时 0° 竖直候选过不了（Piper J5 够不到）
     fallback_joints_deg: [0.0, 90.0, -70.0, 0.0, 65.0, 0.0]  # 无反馈/视觉预筛使用的参考姿态（度）
 
     # ---- 话题与 TF ----
@@ -139,6 +145,8 @@
     place_pose: [0.30, 0.0, 0.04, 180.0, 0.0, 180.0]  # 放置 TCP 位姿 [x,y,z,roll,pitch,yaw]（m/度）
                                       # 抓取后移到的 TCP 位姿 [x,y,z,roll,pitch,yaw]，米/度
                                       # pitch=0 → 夹爪轴竖直向下；x/y 为落点，z 见下
+    place_keep_grasp_orientation: true # true=放置沿用抓取姿态（斜抓就不强行转回竖直，
+                                      #      避免斜抓的管子/物体被掰歪后放倒）；false=按 place_pose 的 rpy
     place_z_follow_grasp: true         # true=放置 z 跟随抓取时 TCP 高度（物体放回同一支撑面/桌面），
                                       #      不依赖物体高度；false=固定用 place_pose 的 z
     place_z_clearance_m: 0.003         # 跟随抓取高度时再抬高一点轻放（m）

@@ -129,6 +129,13 @@ class VisionNode(Node):
         p('graspnet_weights', '')
         p('hand_eye_file', '')
         p('target_classes', '')          # 逗号分隔，例如 'test_tube,red_block'；空=全部
+        # 瓶盖（试管盖）专用：当前 models/best.pt 的 test_tube 标签标的就是黑色瓶盖。
+        #   * cap_top_face_ratio：只用实例顶部这一比例高度带的点估计抓取中心/宽度，
+        #     避免瓶盖侧面或管身把中心往外/往前拉偏；
+        #   * cap_grasp_offset_base：瓶盖抓取点在 base 系的补偿（抓得太前时把 x 调负）。
+        p('cap_classes', 'test_tube')     # 视为瓶盖的 YOLO 类名，逗号分隔
+        p('cap_top_face_ratio', 0.15)     # 瓶盖只取顶部 15% 高度带
+        p('cap_grasp_offset_base', [0.0, 0.0, 0.0])  # 瓶盖抓取点 base 系补偿
         p('conf_min', 0.45)
         p('yolo_device', 'auto')
         p('yolo_imgsz', 640)
@@ -207,10 +214,10 @@ class VisionNode(Node):
         self.g = g
         self.base_frame = str(g('base_frame'))
         self.camera_frame = str(g('camera_frame'))
+        self.cap_classes = {s.strip() for s in str(g('cap_classes')).split(',') if s.strip()}
 
-        # 抓持中心到指尖的距离直接决定是“指端夹”还是“指中部夹”。
-        # fingertip 配置档把 tcp_offset_z_m 从 0.125 提到 0.138，
-        # 即抓持中心只比指尖后退 4.5mm。
+        # 抓持中心到指尖的距离决定是“指端夹”还是“指中部夹”：
+        # tcp_offset_z_m 越小，抓持中心离指尖越近（默认 0.125 → 指尖上方 17.5mm）。
         d_tcp = float(g('tcp_offset_z_m'))
         tip = float(g('finger_tip_offset_m'))
         if d_tcp <= 0.0 or d_tcp > tip + 1e-6:
@@ -498,7 +505,7 @@ class VisionNode(Node):
     # ------------------------------------------------------------------
     # 候选筛选与 IK 可达性
     # ------------------------------------------------------------------
-    def _select_best(self, gg, cloud_base, T_bf, have_arm):
+    def _select_best(self, gg, cloud_base, T_bf, have_arm, is_cap=False, center_hint=None):
         """从 GraspNet 候选中选全场最优且 IK 可达的抓取。
 
         返回 dict:
@@ -627,12 +634,39 @@ class VisionNode(Node):
 
         # 只有 GraspNet 全部候选都不可行时，才启用分割点云正上方兜底。
         if bool(g('enable_topdown_fallback')) and have_arm:
-            fb = self._topdown_fallback(cloud_base, T_bf, have_arm)
+            fb = self._topdown_fallback(cloud_base, T_bf, have_arm, is_cap=is_cap,
+                                        center_hint=center_hint)
             if fb is not None:
                 self.get_logger().warn(
                     'GraspNet 候选均未通过倾角/碰撞/IK；启用正上方兜底（可关闭）')
                 return fb
         return None
+
+    @staticmethod
+    def _mask_center_base(mask, depth_mm, K, T_bc):
+        """用分割掩码的 2D 质心反投影回 base 系，返回 (x,y,z)。
+
+        瓶盖（尤其是黑色盖）深度非常稀疏时，深度点往往只落在盖子的某一侧
+        边缘，点云中心会被拉偏十几毫米；2D 掩码轮廓是完整的，用质心 +
+        掩码内有效深度中位数反投影更稳。无有效深度时返回 None。
+        """
+        m = np.asarray(mask, dtype=bool)
+        d = np.asarray(depth_mm, dtype=np.float64)
+        if m.shape[:2] != d.shape[:2]:
+            m = cv2.resize(m.astype(np.uint8), (d.shape[1], d.shape[0]),
+                           interpolation=cv2.INTER_NEAREST).astype(bool)
+        if not m.any():
+            return None
+        zs = d[m] / 1000.0
+        ok = np.isfinite(zs) & (zs > 0.05) & (zs < 2.0)
+        if not ok.any():
+            return None
+        z = float(np.median(zs[ok]))
+        ys, xs = np.nonzero(m)
+        u, v = float(xs.mean()), float(ys.mean())
+        p_cam = np.array([(u - K[0, 2]) * z / K[0, 0],
+                          (v - K[1, 2]) * z / K[1, 1], z])
+        return np.asarray(T_bc[:3, :3] @ p_cam + T_bc[:3, 3], dtype=np.float64)
 
     @staticmethod
     def _top_face_axes(band_xy):
@@ -692,7 +726,8 @@ class VisionNode(Node):
             axes.append((ax, span))
         return center, axes, 'pca'
 
-    def _topdown_fallback(self, cloud_base, T_bf, have_arm, source='topdown_fallback'):
+    def _topdown_fallback(self, cloud_base, T_bf, have_arm, source='topdown_fallback',
+                          is_cap=False, center_hint=None):
         """正上方几何抓取（YOLO-only 主路径 / GraspNet 无候选时的兜底）。
 
         做法：
@@ -710,13 +745,23 @@ class VisionNode(Node):
         z_top = float(np.percentile(zs, 95))
         z_bottom = float(np.percentile(zs, 5))
         dz = z_top - z_bottom
-        band = cloud_base[zs > z_top - max(0.004, 0.30 * max(dz, 0.0))]
+        # 瓶盖（is_cap）：只用贴近盖顶的一层点，避免盖侧面/管身把中心拉偏。
+        band_ratio = float(g('cap_top_face_ratio')) if is_cap else 0.30
+        band = cloud_base[zs > z_top - max(0.004, band_ratio * max(dz, 0.0))]
         if len(band) < 10:
             band = cloud_base
         center_xy, axes, _axis_mode = self._top_face_axes(band[:, :2])
         if not axes:
             return None
         center_z = 0.5 * (z_top + z_bottom)
+        if is_cap and center_hint is not None:
+            # 瓶盖深度稀疏时点云中心会被边缘拉偏，优先用 2D 掩码质心反投影。
+            center_xy = np.asarray(center_hint[:2], dtype=np.float64)
+        if is_cap:
+            # 瓶盖抓取点补偿（base 系）：抓得太前就把 x 调负，偏后则调正。
+            cap_off = np.asarray(g('cap_grasp_offset_base'), dtype=np.float64)
+            center_xy = center_xy + cap_off[:2]
+            center_z = center_z + float(cap_off[2])
 
         q_now = self._current_joints()
         d_tcp = float(g('tcp_offset_z_m'))
@@ -986,9 +1031,22 @@ class VisionNode(Node):
         best = None
 
         for rank, i in enumerate(order):
+            cls_id = int(yolo_res.boxes.cls[i])
+            cls_name = str(names.get(cls_id, cls_id))
+            conf = float(yolo_res.boxes.conf[i])
+            is_cap = cls_name in self.cap_classes
             mask = self._instance_mask(yolo_res, i, color.shape[:2], kernel, d_px)
             if int(mask.sum()) < 80:
                 continue
+            # 未外扩的原始掩码：YOLO 几何抓取用它生成点云；瓶盖类再用它的 2D 质心定中心。
+            mask_geom = (
+                self._instance_mask(yolo_res, i, color.shape[:2], kernel, 0)
+                if (is_cap or not self.use_graspnet) else None
+            )
+            cap_center = (
+                self._mask_center_base(mask_geom, depth, K, T_bc)
+                if is_cap and have_arm and mask_geom is not None else None
+            )
             if self.use_graspnet:
                 try:
                     end_points, cloud_obj = self.det.preprocess(
@@ -1011,14 +1069,13 @@ class VisionNode(Node):
                     self.get_logger().error(f'GraspNet 后处理失败: {e}')
                     continue
 
-                cand = self._select_best(gg, cloud_base, T_bf, have_arm)
+                cand = self._select_best(gg, cloud_base, T_bf, have_arm, is_cap=is_cap,
+                                        center_hint=cap_center)
             else:
                 # 纯 YOLO 模式：不运行任何 GraspNet 前向/后处理。
                 # 抓取方向/中心优先用未外扩的原始分割掩码：20px 外扩可能把
                 # 旁边试管黑盖等点一并卷进来，把方块顶部 OBB 拉歪；原始点不足
                 # （如透明物体/小目标）时再退回外扩掩码补点。
-                mask_geom = self._instance_mask(
-                    yolo_res, i, color.shape[:2], kernel, 0)
                 cloud_obj = cloud_from_depth(depth, K, mask=mask_geom)
                 if len(cloud_obj) < 30:
                     cloud_obj = cloud_from_depth(depth, K, mask=mask)
@@ -1032,16 +1089,14 @@ class VisionNode(Node):
                 )
                 cand = (
                     self._topdown_fallback(
-                        cloud_base, T_bf, have_arm, source='yolo_geometry')
+                        cloud_base, T_bf, have_arm, source='yolo_geometry',
+                        is_cap=is_cap, center_hint=cap_center)
                     if cloud_base is not None else None
                 )
 
             if cand is None:
                 continue
 
-            cls_id = int(yolo_res.boxes.cls[i])
-            cls_name = str(names.get(cls_id, cls_id))
-            conf = float(yolo_res.boxes.conf[i])
             cand.update({
                 'rank': rank,
                 'class_id': cls_id,

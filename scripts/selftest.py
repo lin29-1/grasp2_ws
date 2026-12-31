@@ -51,22 +51,6 @@ def check_assets():
     assert T.shape == (4, 4) and abs(np.linalg.det(T[:3, :3]) - 1.0) < 1e-6
     print(f'[OK] 资源完整，手眼标定有效，相机距法兰 {np.linalg.norm(T[:3, 3])*1000:.1f}mm')
 
-    # 指尖抓瓶盖覆盖档：两节点几何必须完全一致，且抓持中心必须在指尖内侧。
-    fp = WS / 'src' / 'grasp2_demo' / 'config' / 'fingertip.yaml'
-    assert fp.is_file(), f'缺少指尖抓配置: {fp}'
-    doc = yaml.safe_load(fp.read_text(encoding='utf-8'))
-    vp = doc['/grasp2/vision_node']['ros__parameters']
-    ap = doc['/grasp2/arm_node']['ros__parameters']
-    assert abs(float(vp['tcp_offset_z_m']) - float(ap['tcp_offset_z_m'])) < 1e-9, \
-        'vision_node 与 arm_node 的 tcp_offset_z_m 不一致'
-    d = float(vp['tcp_offset_z_m'])
-    tip = float(vp['finger_tip_offset_m'])
-    assert 0.0 < d <= tip, '指尖抓 tcp_offset_z_m 必须在 (0, 指尖距法兰] 内'
-    inset_mm = (tip - d) * 1000.0
-    assert 1.0 <= inset_mm <= 8.0, f'指尖接触内缩 {inset_mm:.1f}mm 超出合理范围'
-    print(f'[OK] 指尖抓配置一致：抓持中心距指尖 {inset_mm:.1f}mm，'
-          f'开度 {vp["width_min"]*1000:.0f}~{vp["width_max"]*1000:.0f}mm')
-
     # 默认直达模式与桌面安全几何回归：盒顶必须不低于 table_z，且盒不能罩住底座。
     cfg = yaml.safe_load((WS / 'src' / 'grasp2_demo' / 'config' / 'grasp2.yaml').read_text())
     arm = cfg['/grasp2/arm_node']['ros__parameters']
@@ -120,47 +104,6 @@ def _tcp_pose(pos, yaw_deg=0.0, tilt_deg=0.0):
     return T
 
 
-def check_fingertip_planning():
-    """验证 30mm 瓶盖的指尖抓几何、防穿桌、接近位姿和放置位姿 IK。"""
-    fp = WS / 'src' / 'grasp2_demo' / 'config' / 'fingertip.yaml'
-    doc = yaml.safe_load(fp.read_text(encoding='utf-8'))
-    vp = doc['/grasp2/vision_node']['ros__parameters']
-    ap = doc['/grasp2/arm_node']['ros__parameters']
-    d_tcp = float(ap['tcp_offset_z_m'])
-    tip = float(ap['finger_tip_offset_m'])
-    half = float(ap['finger_half_span_m'])
-    table_z = 0.0
-
-    ready = np.radians([0.0, 90.0, -70.0, 0.0, 65.0, 0.0])
-    # 30mm 直径、16mm 高瓶盖放在桌上：抓持中心=物体中心 z=8mm。
-    T_cap = np.eye(4)
-    T_cap[:3, :3] = Rotation.from_euler('y', math.pi).as_matrix()  # TCP +Z 竖直向下
-    T_cap[:3, 3] = [0.32, 0.0, 0.008]
-    T_flange = flange_from_tcp(T_cap, d_tcp)
-    p, R = T_flange[:3, 3], T_flange[:3, :3]
-    tip_z = min((p + R @ np.array([0.0, sy, tip]))[2] for sy in (half, -half))
-    assert table_z + 0.002 <= tip_z <= table_z + 0.006, \
-        f'瓶盖抓取指尖高度 {tip_z*1000:.1f}mm 不在 2~6mm 合理范围'
-
-    q_grasp = solve_ik(T_flange, ready, pos_tol=0.008, ang_tol_deg=3.0, near_weight=3.0)
-    assert q_grasp is not None, '瓶盖指尖抓位姿 IK 不可达'
-    T_pre = T_cap.copy()
-    T_pre[:3, 3] -= T_cap[:3, 2] * float(ap['approach_dist'])
-    q_pre = solve_ik(flange_from_tcp(T_pre, d_tcp), q_grasp,
-                     pos_tol=0.008, ang_tol_deg=3.0, near_weight=3.0)
-    assert q_pre is not None, '瓶盖接近起点 IK 不可达'
-
-    v = [float(x) for x in ap['place_pose']]
-    T_place = np.eye(4)
-    T_place[:3, :3] = rpy_to_matrix(*[math.radians(a) for a in v[3:]])
-    T_place[:3, 3] = v[:3]
-    assert solve_ik(flange_from_tcp(T_place, d_tcp), ready,
-                    pos_tol=0.008, ang_tol_deg=3.0, near_weight=3.0) is not None, \
-        '指尖档 place_pose IK 不可达'
-    print(f'[OK] 瓶盖指尖抓规划：指尖离桌 {tip_z*1000:.1f}mm，'
-          f'抓取/接近/放置 IK 均可达，宽度上限 {vp["width_max"]*1000:.0f}mm')
-
-
 def check_planning():
     """离线构造执行节点并验证 YOLO 几何、夹爪净空与动作序列规划。"""
     # 延迟 import：只有通过前面 IK 检查后才构造 ROS Node。
@@ -210,6 +153,72 @@ def check_planning():
     assert float(np.linalg.norm(center)) < 0.006, f'OBB 中心偏移过大: {center}'
     print('[OK] YOLO 几何朝向：OBB 面方向与中心校正自检通过')
     print('[OK] 纯 YOLO 几何模式：掩码点云与状态标签自检通过')
+
+    # 瓶盖（cap_classes，默认 test_tube）：只取顶部高度带 + base 系偏移补偿，
+    # 验证“抓盖偏前”可以用 cap_grasp_offset_base 往回调。
+    vcfg = yaml.safe_load((WS / 'src' / 'grasp2_demo' / 'config' / 'grasp2.yaml')
+                          .read_text(encoding='utf-8'))['/grasp2/vision_node']['ros__parameters']
+
+    class _CapNode:
+        T_flange_cam = np.eye(4)
+        _top_face_axes = staticmethod(VisionNode._top_face_axes)
+
+        def __init__(self, params):
+            self._params = params
+
+        def g(self, name):
+            return self._params[name]
+
+        def _current_joints(self):
+            return np.radians([0.0, 90.0, -70.0, 0.0, 65.0, 0.0])
+
+        def _in_box(self, xyz, key='ws_box'):
+            return True
+
+        def _lowest_finger_tip_z(self, T_flange):
+            return 0.0055
+
+    rng_cap = np.random.default_rng(5)
+    uu, vv = np.meshgrid(np.linspace(-0.018, 0.018, 40),
+                         np.linspace(-0.018, 0.018, 40))
+    rr = np.hypot(uu.ravel(), vv.ravel())
+    keep = rr <= 0.018
+    disc = np.column_stack([0.30 + uu.ravel()[keep], -0.04 + vv.ravel()[keep],
+                            0.035 + rng_cap.normal(0.0, 0.0005, int(keep.sum()))])
+    ang_cap = rng_cap.uniform(-math.pi / 2, math.pi / 2, 300)
+    side = np.column_stack([0.30 + 0.018 * np.cos(ang_cap),
+                            -0.04 + 0.018 * np.sin(ang_cap),
+                            rng_cap.uniform(0.02, 0.035, 300)])
+    cap_cloud = np.vstack([disc, side])
+    cap_node = _CapNode(dict(vcfg))
+    cap_res = VisionNode._topdown_fallback(
+        cap_node, cap_cloud, np.eye(4), False, source='yolo_geometry', is_cap=True)
+    assert cap_res is not None, '瓶盖 YOLO 几何抓取不应为空'
+    cap_off = np.asarray(vcfg['cap_grasp_offset_base'], dtype=np.float64)
+    p_cap = cap_res['T_tcp'][:3, 3]
+    assert abs(p_cap[0] - (0.30 + cap_off[0])) < 0.004, f'瓶盖 x 补偿未生效: {p_cap}'
+    assert abs(p_cap[1] - (-0.04 + cap_off[1])) < 0.004, f'瓶盖 y 补偿未生效: {p_cap}'
+
+    # 瓶盖中心优先用 2D 掩码质心反投影（黑盖深度稀疏时点云中心会被边缘拉偏）。
+    hint = np.array([0.296, -0.034, 0.03])
+    cap_res2 = VisionNode._topdown_fallback(
+        cap_node, cap_cloud, np.eye(4), False, source='yolo_geometry',
+        is_cap=True, center_hint=hint)
+    p_cap2 = cap_res2['T_tcp'][:3, 3]
+    assert abs(p_cap2[0] - (hint[0] + cap_off[0])) < 1e-6 and \
+        abs(p_cap2[1] - (hint[1] + cap_off[1])) < 1e-6, '瓶盖中心未使用 2D 掩码质心'
+
+    # _mask_center_base：中心像素掩码 + 1m 深度、主点对齐 → base 系 (0,0,1)
+    K_cap = np.array([[100.0, 0.0, 2.0], [0.0, 100.0, 2.0], [0.0, 0.0, 1.0]])
+    mask_cap = np.zeros((5, 5), dtype=bool)
+    mask_cap[2, 2] = True
+    depth_cap = np.zeros((5, 5), dtype=np.float32)
+    depth_cap[2, 2] = 1000.0
+    c_cap = VisionNode._mask_center_base(mask_cap, depth_cap, K_cap, np.eye(4))
+    assert np.allclose(c_cap, [0.0, 0.0, 1.0], atol=1e-6), c_cap
+    print(f'[OK] 瓶盖几何抓取：掩码质心中心 + 顶部高度带 + 偏移补偿 '
+          f'off=({cap_off[0]*1000:+.1f},{cap_off[1]*1000:+.1f},{cap_off[2]*1000:+.1f})mm → '
+          f'tcp=({p_cap2[0]:+.3f},{p_cap2[1]:+.3f},{p_cap2[2]:+.3f})')
 
     ready = np.radians([0.0, 90.0, -70.0, 0.0, 65.0, 0.0])
     d_tcp = 0.125
@@ -394,7 +403,6 @@ def main():
     args = ap.parse_args()
     check_assets()
     check_ik()
-    check_fingertip_planning()
     check_bridge_smoothing()
     check_planning()
     if args.vision:

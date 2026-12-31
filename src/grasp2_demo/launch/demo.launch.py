@@ -23,9 +23,9 @@
   ros2 launch grasp2_demo demo.launch.py start_camera:=false   # 复用已有相机驱动
   ros2 launch grasp2_demo demo.launch.py start_arm:=false      # 无机械臂（仅视觉/可视化）
   ros2 launch grasp2_demo demo.launch.py rviz:=false
-  # 指尖抓瓶盖（需要瓶盖 YOLO-seg 权重；target_classes 填模型里的实际类名）
-  ros2 launch grasp2_demo demo.launch.py grasp_profile:=fingertip \
-      yolo_model:=/abs/path/cap.pt target_classes:=bottle_cap
+  # 抓瓶盖（当前 models/best.pt 的 test_tube 标签标的就是瓶盖）：
+  ros2 launch grasp2_demo demo.launch.py target_classes:=test_tube            # GraspNet 抓瓶盖
+  ros2 launch grasp2_demo demo.launch.py use_graspnet:=false target_classes:=test_tube  # 纯 YOLO 几何抓瓶盖
 """
 import os
 
@@ -52,19 +52,10 @@ def as_bool(value) -> bool:
 
 
 def setup_nodes(context, *args, **kwargs):
-    """根据 launch 参数解析配置档并组装相机/机械臂/视觉/执行/夹爪/RViz 节点。"""
+    """根据 launch 参数组装相机/机械臂/视觉/执行/夹爪/RViz 节点。"""
     g = lambda name: LaunchConfiguration(name).perform(context)
     pkg = get_package_share_directory('grasp2_demo')
     params = os.path.join(pkg, 'config', 'grasp2.yaml')
-    profile_name = str(g('grasp_profile')).strip().lower()
-    profile_names = {
-        'standard': None,
-        'fingertip': os.path.join(pkg, 'config', 'fingertip.yaml'),
-    }
-    if profile_name not in profile_names:
-        raise RuntimeError(
-            f'未知 grasp_profile={profile_name!r}，可选: {sorted(profile_names)}')
-    profile = profile_names[profile_name]
     orb = get_package_share_directory('orbbec_camera')
     ctrl = get_package_share_directory('agx_arm_ctrl')
     desc = get_package_share_directory('agx_arm_description')
@@ -228,7 +219,7 @@ def setup_nodes(context, *args, **kwargs):
             executable='moveit_bridge',
             namespace=NS,
             output='screen',
-            parameters=[params] + ([profile] if profile else []),
+            parameters=[params],
         ))
 
     # ------------------------------------------------------------------
@@ -246,7 +237,7 @@ def setup_nodes(context, *args, **kwargs):
             overrides['use_graspnet'] = as_bool(g('use_graspnet'))
         if g('target_classes'):
             overrides['target_classes'] = g('target_classes')
-        vector = [params] + ([profile] if profile else []) + ([overrides] if overrides else [])
+        vector = [params] + ([overrides] if overrides else [])
         nodes.append(Node(
             package='grasp2_demo',
             executable='vision_node',
@@ -266,7 +257,7 @@ def setup_nodes(context, *args, **kwargs):
             name='arm_node',
             namespace=NS,
             output='screen',
-            parameters=[params] + ([profile] if profile else []) + [{
+            parameters=[params] + [{
                 'dry_run': bool(dry_run),
                 'auto_execute': bool(auto_execute),
                 'use_moveit': bool(use_moveit),
@@ -286,7 +277,7 @@ def setup_nodes(context, *args, **kwargs):
             name='gripper_node',
             namespace=NS,
             output='screen',
-            parameters=[params] + ([profile] if profile else []) + [{'can_port': can_port}],
+            parameters=[params] + [{'can_port': can_port}],
         ))
 
     # ------------------------------------------------------------------
@@ -328,8 +319,6 @@ def generate_launch_description():
         DeclareLaunchArgument('firmware_speed_percent', default_value='',
                               description='固件内部速度上限百分比；空=与 speed_percent 相同（已验证的平滑行为）'),
         DeclareLaunchArgument('camera_name', default_value='grasp2_camera'),
-        DeclareLaunchArgument('grasp_profile', default_value='standard',
-                              description='standard=普通抓取；fingertip=指尖抓瓶盖参数档'),
         DeclareLaunchArgument('target_classes', default_value='',
                               description='只识别这些 YOLO 类名，逗号分隔；空=全部类别'),
         DeclareLaunchArgument('yolo_model', default_value=''),

@@ -37,6 +37,15 @@ Piper agx_arm_ctrl 驱动 → 抓取 → 抬起 → 移动到放置位姿 → �
 
 ## 验证记录
 
+### 2026-12-31 YOLO 模式瓶盖抓取
+
+- 现状 `models/best.pt` 的 `test_tube` 标签 = 黑色瓶盖；YOLO 几何模式（`use_graspnet:=false`）下，
+  黑盖深度约 4% 有效像素且只落在盖子一侧边缘，导致点云 OBB 中心比 2D 掩码质心偏前约 11mm（+4mm y），
+  表现为“抓瓶盖位置太前”；
+- 改为瓶盖类用 2D 掩码质心反投影定中心后，实测同一帧 TCP 由 `(+0.298,+0.002,+0.023)`
+  回到 `(+0.286,-0.002,+0.023)`（`base_link`，m）；
+- `selftest.py` 新增瓶盖中心/偏移检查。
+
 ### 2026-12-24 当前版本（未使能真机）
 
 - MoveIt 直达模式 `plan_only`：59.1° 斜抓 8 步全部通过，抓取/抬升/放置均由
@@ -265,43 +274,63 @@ bash ~/grasp2_ws/scripts/grasp.sh
 不用知道试管有多高（`place_pose` 的 z=0.04 只在关闭该选项时使用）。
 注意 Piper J5 只有 ±70°：竖直向下可达的最高 TCP z≈0.12m，再高只能带几度倾角。
 
-### 2.4.1 指尖抓瓶盖模式（`grasp_profile:=fingertip`）
+### 2.4.1 抓瓶盖（`test_tube`，GraspNet）
 
-普通抓取仍使用默认配置；抓瓶盖时加载 `config/fingertip.yaml` 覆盖档：
+当前 `models/best.pt` 的 `test_tube` 标签标注的就是瓶盖。只抓瓶盖（忽略 `red_block`）：
 
 ```bash
 # 安全模式：只显示、规划，不使能机械臂
-ros2 launch grasp2_demo demo.launch.py grasp_profile:=fingertip \
-    yolo_model:=/abs/path/cap.pt target_classes:=bottle_cap
+ros2 launch grasp2_demo demo.launch.py target_classes:=test_tube
 
 # 确认识别、目标位姿与离线 IK 都正确后，再允许运动
-ros2 launch grasp2_demo demo.launch.py grasp_profile:=fingertip \
-    yolo_model:=/abs/path/cap.pt target_classes:=bottle_cap \
+ros2 launch grasp2_demo demo.launch.py target_classes:=test_tube \
     allow_motion:=true speed_percent:=10
 ```
 
-> **模型要求**：当前仓库的 `models/best.pt` 只包含 `test_tube` 和 `red_block`，
-> 不能识别瓶盖。请把训练好的 YOLO-seg 瓶盖权重放到任意路径（例如
-> `models/cap.pt`），并把 `target_classes` 改成模型中的真实类名；如果新模型只有
-> 瓶盖一个类别，`target_classes` 可以留空。
+> **模型要求**：当前 `models/best.pt` 包含 `test_tube`（瓶盖）和 `red_block`。
+> 换了别的权重/类名时，用 `target_classes:=<类名>` 覆盖（同时把类名写进
+> `cap_classes` 才能启用瓶盖专用中心/偏移补偿）。
 
-`fingertip.yaml` 与普通档的主要区别如下（两个节点共用同一份覆盖档，避免几何不一致）：
+瓶盖抓取的关键配置（`config/grasp2.yaml`，来自 2026-12-31 联调）：
 
-| 项目 | 普通抓取 | 指尖抓瓶盖 | 作用 |
-|---|---:|---:|---|
-| `tcp_offset_z_m` | 0.125 m | 0.138 m | 抓持中心距指尖从 17.5 mm 缩到 4.5 mm，用指端夹侧壁 |
-| `mask_dilate_px` | 20 px | 5 px | 避免把小瓶盖周围的桌面并入点云 |
-| `voxel_size` | 0.010 m | 0.005 m | 保留小物体碰撞几何 |
-| `width_min..width_max` | 15~95 mm | 10~55 mm | 按瓶盖尺寸限制候选开度 |
-| `max_tilt_deg` | 90° | 45° | 支持斜抓，但优先从上方进入；不再水平侧抓 |
-| `tip_clearance` / `tip_clearance_m` | 5 / 0 mm | 3 / 3 mm | 让指尖贴近盖侧壁但不穿桌 |
-| 夹紧力 | 1.5 N | 1.0 N | 降低压裂/弹飞塑料盖的风险 |
-| `place_pose` | x/y=(0.30,0)、pitch 0°；z 跟随抓取高度+3mm（放回桌面，兜底 0.04 m） | z=0.035 m, pitch 0° | 抓取后轻移到指定位置竖直放下释放 |
+| 参数 | 值 | 作用 |
+|---|---:|---|
+| `conf_min` | 0.06 | 白盖 YOLO 置信度只有 0.1~0.6，0.45 会漏检 |
+| `mask_dilate_px` | 5 | 小掩码不外扩太多，避免把桌面点卷进点云 |
+| `max_tilt_deg` | 115 | 放宽倾角，允许 GraspNet 的斜/侧候选参与筛选 |
+| `approach_check_dist` | 0.02 | 预接近点 IK 预筛距离（0.08 时 0° 竖直候选过不了） |
+| `ws_box` | `[0.05,0.65,-0.20,0.10,0,0.65]` | 把画面边缘的误检挡在工作空间外 |
+| `grasp_offset_base` | `[0.012,0,0.02]` | GraspNet 斜抓（25.6°）时把抓取点往前挪 1.2cm，对准盖子 |
+| `enable_topdown_fallback` | `false` | 只用 GraspNet 抓；候选被筛光就 `NO_GRASP`，不退到正上方兜底 |
+| `place_keep_grasp_orientation`（arm_node） | `true` | 放置时保持抓取姿态（斜抓就不掰回竖直，免得放倒） |
 
-若瓶盖外径超过 40 mm，可把 `config/fingertip.yaml` 中 `width_max` 调到
-`0.070`；若瓶盖很矮（< 12 mm），可把 `tcp_offset_z_m` 再调大 `1~2 mm`，但仍必须
-小于 `finger_tip_offset_m=0.1425`。每次改完先跑安全模式确认 `tcp_pose` 的指尖
-高度和方向，再执行真机动作。
+如果抓取点偏前/偏后，可在线微调 `grasp_offset_base`（base 系，单位米）：
+
+```bash
+ros2 param set /grasp2/vision_node grasp_offset_base "[0.012, 0.0, 0.02]"
+```
+
+确认准了再写回 `config/grasp2.yaml` 并 `colcon build`。
+
+#### 瓶盖抓取中心偏前/偏后（YOLO 几何模式）
+
+YOLO 几何模式下，`cap_classes`（默认 `test_tube`）里的类别会走瓶盖专用中心估计：
+
+1. **中心用 2D 分割掩码质心反投影**（掩码内有效深度中位数）：黑盖深度很稀疏时
+   点云常只落在盖子的某一侧边缘，会把中心往前/往外拉偏十几毫米；掩码轮廓完整，
+   质心更稳；
+2. 方向/宽度仍从实例顶部 `cap_top_face_ratio`（默认 15%）高度带的点云估；
+3. 最后再叠加 `cap_grasp_offset_base`（base 系，默认 `[0,0,0]`）做微调：
+   **抓瓶盖时位置还太前 → 把 x 调负（如 `-0.005`）；太后 → 调正**，y 同理。
+
+可在线微调（不用重启）：
+
+```bash
+ros2 param set /grasp2/vision_node cap_grasp_offset_base "[-0.005, 0.0, 0.0]"
+ros2 param set /grasp2/vision_node cap_top_face_ratio 0.15
+```
+
+确认准了再写回 `config/grasp2.yaml` 并 `colcon build`。
 
 ### 2.4.2 连续抓取（一直抓）
 
@@ -313,12 +342,11 @@ ros2 launch grasp2_demo demo.launch.py \
 ros2 param set /grasp2/arm_node auto_execute false    
 ```
 
-抓瓶盖时再叠加指尖档：
+抓瓶盖时加 `target_classes:=test_tube`：
 
 ```bash
 ros2 launch grasp2_demo demo.launch.py \
-    grasp_profile:=fingertip \
-    yolo_model:=/abs/path/cap.pt target_classes:=bottle_cap \
+    target_classes:=test_tube \
     allow_motion:=true auto_execute:=true speed_percent:=10
 ```
 
@@ -379,12 +407,11 @@ ros2 launch grasp2_demo demo.launch.py \
     allow_motion:=true use_graspnet:=false speed_percent:=10
 ```
 
-抓瓶盖时配合指尖档：
+抓瓶盖时再加 `target_classes:=test_tube`：
 
 ```bash
 ros2 launch grasp2_demo demo.launch.py \
-    grasp_profile:=fingertip use_graspnet:=false \
-    yolo_model:=/abs/path/cap.pt target_classes:=bottle_cap \
+    use_graspnet:=false target_classes:=test_tube \
     allow_motion:=true speed_percent:=10
 ```
 
@@ -392,7 +419,9 @@ ros2 launch grasp2_demo demo.launch.py \
 
 1. YOLO-seg 输出实例掩码；
 2. 把对齐深度图按掩码变成相机系点云，再变换到 `base_link`；
-3. 取实例顶部 30% 点云估计中心，做水平 PCA 得到短轴/长轴；
+3. 取实例顶部点云估计中心，做水平 PCA 得到短轴/长轴
+   （瓶盖类改用 2D 掩码质心反投影定中心 + 顶部 `cap_top_face_ratio` 高度带定方向，
+   并可用 `cap_grasp_offset_base` 微调）；
 4. 枚举正上方 TCP 的两个开合方向，按点云跨度估计夹爪宽度；
 5. 继续执行工作空间、指尖离桌和夹爪控制检查；抓取位姿 IK 与路径均由 MoveIt 完成。
 
@@ -410,8 +439,6 @@ ros2 launch grasp2_demo demo.launch.py \
 use_graspnet: false
 ```
 
-如果只想让指尖瓶盖档关闭、普通抓取仍保留 GraspNet，就在
-`config/fingertip.yaml` 的 `/grasp2/vision_node` 下添加同样的 `use_graspnet: false`。
 修改后执行 `colcon build` 并重新启动。该模式下 `enable_topdown_fallback` 不参与判断，
 因为几何正上方抓取就是主流程。
 
@@ -560,19 +587,18 @@ T_base_flange = T_base_tcp @ Trans(0, 0, -tcp_offset_z_m)
 - **回退**：`use_moveit:=false` 恢复旧模式：解析 IK + `path_safe` 采样 +
   `/grasp2/control/move_j`。
 
-### 5.4 正上方兜底（可关闭）
+### 5.4 正上方兜底（默认关闭，只保留 GraspNet）
 
-当前 `checkpoint-rs.tar` 在部分小物体上会给出分数较低、从下往上或无法通过 IK 的候选。
-当 **GraspNet 的全部候选均未通过倾角/碰撞/IK** 时，如果 `enable_topdown_fallback: true`，
-视觉节点会用同实例的分割点云估计：
+`config/grasp2.yaml` 里 `enable_topdown_fallback: false`（默认）：只用 GraspNet，
+候选被倾角/碰撞/IK 全筛掉时状态为 `NO_GRASP`，不会退到"正上方几何兜底"。
+把它设成 `true` 时，GraspNet 全部候选未通过会用同实例的分割点云估计：
 
 - 顶部 30% 点云水平质心和物体高度范围；
 - 水平 PCA 短轴/长轴作为开合方向，枚举两个 180° 方向；
 - 开度 = 点云跨度 + 余量（下限 4cm，上限 `width_max`）；
 - 仍经过工作空间、指尖防穿桌和 IK 可达性检查。
 
-状态会显示 `OK_TOPDOWN`，日志来源标记为 `topdown_fallback`。正常 GraspNet 可行时
-完全不会走该分支；不需要可设 `enable_topdown_fallback: false`。
+状态会显示 `OK_TOPDOWN`，日志来源标记为 `topdown_fallback`。
 
 ---
 
@@ -585,9 +611,17 @@ T_base_flange = T_base_tcp @ Trans(0, 0, -tcp_offset_z_m)
 | `plan_only`（launch/node） | `false` | 真实调用 MoveIt 规划但不执行（可配合 `allow_motion=false`） |
 | `dry_run`（launch/node） | 随 `allow_motion` | 安全模式强制 true；只打印规划，不调用 MoveIt |
 | `auto_execute` | `false` | 默认手动 `/grasp2/trigger` |
-| `max_tilt_deg` | `90` | 允许的最大接近倾角（相对竖直向下） |
+| `max_tilt_deg` | `115` | 允许的最大接近倾角（相对竖直向下；瓶盖联调放宽到 115） |
 | `tilt_penalty_weight` | `0.35` | 越大越偏好从上方接近 |
-| `conf_min` | `0.45` | YOLO 置信度阈值 |
+| `target_classes` | 空 | 只识别这些 YOLO 类名（逗号分隔）；只抓瓶盖用 `test_tube` |
+| `cap_classes` | `test_tube` | 视为瓶盖的 YOLO 类名：启用盖顶面中心估计 + 瓶盖偏移补偿 |
+| `cap_top_face_ratio` | `0.15` | 瓶盖只用顶部这一比例高度带估中心/宽度（避免侧面拉偏） |
+| `cap_grasp_offset_base` | `[0,0,0]` | 瓶盖抓取点 base 系微调（抓太前→x 调负） |
+| `conf_min` | `0.06` | YOLO 置信度阈值（白盖 conf 低，0.45 会漏检） |
+| `mask_dilate_px` | `5` | YOLO 掩码外扩像素数 |
+| `approach_check_dist` | `0.02` | 预接近点 IK 预筛距离 |
+| `ws_box` | `[0.05,0.65,-0.20,0.10,0,0.65]` | 最终目标许可盒 |
+| `grasp_offset_base` | `[0.012,0,0.02]` | GraspNet 抓取点 base 系补偿 |
 | `use_graspnet` | `true` | `false`=不加载 GraspNet，只用 YOLO 掩码点云做正上方几何抓取 |
 | `score_min` | `0.05` | GraspNet 分数阈值 |
 | `width_min/max` | `0.015/0.095` | Piper 夹爪开度范围（m） |
@@ -621,13 +655,14 @@ T_base_flange = T_base_tcp @ Trans(0, 0, -tcp_offset_z_m)
 | `lift_dist` | `0.12` | 抓后抬起高度；原姿态无 IK 时自动带 10~30° 小倾角或缩短 |
 | `place_pose` | `[0.30,0,0.04,180,0,180]` | TCP 放置位姿（m/deg）；pitch=0 竖直向下；z 仅作兜底（见下） |
 | `place_z_follow_grasp` / `place_z_clearance_m` | `true` / `0.003` | 放置 z 跟随抓取 TCP 高度（放回桌面），再抬 3mm 轻放 |
+| `place_keep_grasp_orientation`（arm_node） | `true` | 放置沿用抓取姿态，不强制转回 `place_pose` 的竖直 |
 | `place_hover_dist` | `0.08` | 放置点正上方悬停距离；随后笛卡尔竖直下放/抬起 |
 | `speed_percent`（launch） | `15` | 建议真机先用 `10`；同时作用于 MoveIt 轨迹与固件速度 |
 | `firmware_speed_percent`（launch） | 空 | 空=与 `speed_percent` 相同（已验证平滑）；显式填 100 才解耦（实测更抖） |
 | `gripper_force` | `1.5` | 夹持力（N） |
 | `ik_check_max` | `8` | 每实例最多检查的候选数 |
 | `ik_allow_numerical_fallback`（视觉） | `false` | 仅视觉候选筛选/旧模式；默认执行链的 IK 由 MoveIt 完成 |
-| `enable_topdown_fallback` | `true` | GraspNet 全无可行候选时的正上方兜底 |
+| `enable_topdown_fallback` | `false` | `false`=只用 GraspNet（全被筛掉就 NO_GRASP）；`true`=退到正上方兜底 |
 
 全部参数均在 YAML 中逐行注释，可用 `ros2 param set` 在线调整，或改 YAML 后重启。
 
@@ -687,8 +722,7 @@ Dabai DC1 彩色/深度图和当时法兰位姿；移动相机安装后该样例
   module docstring，说明该文件的输入、输出、关键假设和安全边界；
 - **类/函数注释**：所有类与函数（含嵌套辅助函数）均有 docstring；坐标变换、碰撞检查、
   MoveIt 状态机、夹爪时序等非直观逻辑另有行内中文注释；
-- **脚本与配置**：根目录 `setup.bash`、`scripts/*.sh`、`config/grasp2.yaml` 与
-  `config/fingertip.yaml` 均带分段/逐项注释；
+- **脚本与配置**：根目录 `setup.bash`、`scripts/*.sh`、`config/grasp2.yaml` 均带分段/逐项注释；
 - **第三方代码**：`src/OrbbecSDK_ROS2/`、`src/agx_arm_ros/`、`third_party/` 保留上游
   实现与原许可证；本项目只维护 `THIRD_PARTY.md` 中列出的集成/补丁说明；
 - **提交前自检**：修改代码后至少跑一次
