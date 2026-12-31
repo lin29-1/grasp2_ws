@@ -1,5 +1,7 @@
 # grasp2_ws — YOLO 分割 + GraspNet + Piper 最小抓取 Demo（ROS 2 Jazzy）
 
+> GitHub 仓库：<https://github.com/lin29-1/grasp2_ws>
+
 本项目是一个**尽量简单、可拷贝部署、带 RViz** 的端到端视觉抓取示例：
 
 ```text
