@@ -17,7 +17,7 @@
     # 想在 YOLO 模式下“只抓瓶盖”，启动时加 target_classes:=test_tube（忽略 red_block 等）。
     cap_classes: test_tube            # 视为瓶盖的 YOLO 类名，逗号分隔
     cap_top_face_ratio: 0.15          # 瓶盖只用顶部 15% 高度带估中心/宽度（贴盖顶面，侧面点不拉偏）
-    cap_grasp_offset_base: [0.0, 0.0, 0.0]  # 瓶盖抓取点 base 系微调；抓得太前→x 调负，太后→x 调正
+    cap_grasp_offset_base: [0.01, 0.0, 0.0]  # 瓶盖抓取点 base 系微调；抓得太前→x 调负，太后→x 调正
                                       # （瓶盖默认已改用 2D 掩码质心反投影，不再被稀疏深度边缘拉偏）
     conf_min: 0.45  # YOLO 置信度
     yolo_device: auto                 # auto / cpu / cuda:0
@@ -145,8 +145,9 @@
     place_pose: [0.30, 0.0, 0.04, 180.0, 0.0, 180.0]  # 放置 TCP 位姿 [x,y,z,roll,pitch,yaw]（m/度）
                                       # 抓取后移到的 TCP 位姿 [x,y,z,roll,pitch,yaw]，米/度
                                       # pitch=0 → 夹爪轴竖直向下；x/y 为落点，z 见下
-    place_keep_grasp_orientation: true # true=放置沿用抓取姿态（斜抓就不强行转回竖直，
+    place_keep_grasp_orientation: true # true=放置沿用抓取倾角（斜抓就不强行转回竖直，
                                       #      避免斜抓的管子/物体被掰歪后放倒）；false=按 place_pose 的 rpy
+    place_lock_yaw: true               # true=保留抓取倾角，但把末端 yaw 锁定为 place_pose 的 yaw（正放不扭腕）
     place_z_follow_grasp: true         # true=放置 z 跟随抓取时 TCP 高度（物体放回同一支撑面/桌面），
                                       #      不依赖物体高度；false=固定用 place_pose 的 z
     place_z_clearance_m: 0.003         # 跟随抓取高度时再抬高一点轻放（m）

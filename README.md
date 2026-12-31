@@ -258,7 +258,10 @@ bash ~/grasp2_ws/scripts/grasp.sh
 （Piper J5 只有 ±70°：竖直抓取后抬不高），自动改试 10~30° 小倾角/更短距离的
 位姿备选（只影响中间抬升，不改最终抓取与放置姿态）。放置则固定为
 “正上方悬停（悬停姿态自动带最小可行倾角）→ 笛卡尔直线竖直下放 → 释放 → 竖直升起”，
-保证物体是正上方垂直放下的，TCP 走一条竖直直线，下放过程中姿态转回 pitch=0 的竖直向下。
+TCP 走一条竖直直线。默认 `place_keep_grasp_orientation=true` 保留抓取倾角，
+避免斜抓物体被掰歪；同时 `place_lock_yaw=true` 会绕 base Z 把末端 yaw 锁定为
+`place_pose` 的 yaw（正放、不扭腕）。如需完全转回竖直向下放置，把
+`place_keep_grasp_orientation` 设为 `false`。
 
 轨迹经 `arm_controller/follow_joint_trajectory` 交给 `moveit_bridge`：按轨迹自带的
 位置/速度做三次 Hermite 插值，以 50Hz `control/move_j` 关节流下发；下发线程被调度
@@ -302,7 +305,8 @@ ros2 launch grasp2_demo demo.launch.py target_classes:=test_tube \
 | `ws_box` | `[0.05,0.65,-0.20,0.10,0,0.65]` | 把画面边缘的误检挡在工作空间外 |
 | `grasp_offset_base` | `[0.012,0,0.02]` | GraspNet 斜抓（25.6°）时把抓取点往前挪 1.2cm，对准盖子 |
 | `enable_topdown_fallback` | `false` | 只用 GraspNet 抓；候选被筛光就 `NO_GRASP`，不退到正上方兜底 |
-| `place_keep_grasp_orientation`（arm_node） | `true` | 放置时保持抓取姿态（斜抓就不掰回竖直，免得放倒） |
+| `place_keep_grasp_orientation`（arm_node） | `true` | 放置时保留抓取倾角（斜抓不掰回竖直，免得放倒） |
+| `place_lock_yaw`（arm_node） | `true` | 保留抓取倾角的前提下，把末端 yaw 固定为 `place_pose` 的 yaw（正放） |
 
 如果抓取点偏前/偏后，可在线微调 `grasp_offset_base`（base 系，单位米）：
 
@@ -655,7 +659,8 @@ T_base_flange = T_base_tcp @ Trans(0, 0, -tcp_offset_z_m)
 | `lift_dist` | `0.12` | 抓后抬起高度；原姿态无 IK 时自动带 10~30° 小倾角或缩短 |
 | `place_pose` | `[0.30,0,0.04,180,0,180]` | TCP 放置位姿（m/deg）；pitch=0 竖直向下；z 仅作兜底（见下） |
 | `place_z_follow_grasp` / `place_z_clearance_m` | `true` / `0.003` | 放置 z 跟随抓取 TCP 高度（放回桌面），再抬 3mm 轻放 |
-| `place_keep_grasp_orientation`（arm_node） | `true` | 放置沿用抓取姿态，不强制转回 `place_pose` 的竖直 |
+| `place_keep_grasp_orientation`（arm_node） | `true` | 放置沿用抓取倾角，不强制转回 `place_pose` 的竖直 |
+| `place_lock_yaw`（arm_node） | `true` | `true`=只绕 base Z 转正，把末端 yaw 锁定为 `place_pose` 的 yaw；`false`=沿用抓取 yaw |
 | `place_hover_dist` | `0.08` | 放置点正上方悬停距离；随后笛卡尔竖直下放/抬起 |
 | `speed_percent`（launch） | `15` | 建议真机先用 `10`；同时作用于 MoveIt 轨迹与固件速度 |
 | `firmware_speed_percent`（launch） | 空 | 空=与 `speed_percent` 相同（已验证平滑）；显式填 100 才解耦（实测更抖） |

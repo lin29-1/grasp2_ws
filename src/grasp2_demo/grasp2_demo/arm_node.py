@@ -99,6 +99,8 @@ from .math_utils import (
     rotation_error,
     rpy_to_matrix,
     tcp_from_flange,
+    wrap_angle,
+    yaw_of,
 )
 from .paths import WS
 
@@ -166,6 +168,8 @@ class ArmNode(Node):
         p('place_z_follow_grasp', True)    # true=放置 z 跟随抓取 TCP 高度（放回桌面/同一支撑面）
         p('place_keep_grasp_orientation', False)  # true=放置时保持抓取姿态（不强制转回竖直）；
                                             # 斜抓时强制转竖直会把物体掰歪、放下来就倒
+        p('place_lock_yaw', True)           # true=保留抓取倾角，但把末端 yaw 锁定为 place_pose 的 yaw
+                                            # （只绕 base Z 转正；false=连 yaw 也沿用抓取姿态）
         p('place_z_clearance_m', 0.003)    # 跟随抓取高度时再抬高的轻放余量（m）
         p('place_hover_dist', 0.08)        # 放置点正上方悬停距离：先到悬停位，再笛卡尔竖直下放
 
@@ -548,16 +552,29 @@ class ArmNode(Node):
         （试管抓的是盖，方块抓的是侧/顶，都通用）。再留 place_z_clearance_m 的
         轻放余量；同时不低于“指尖刚好不穿桌”的最低高度。
 
-        place_keep_grasp_orientation=true 时放置沿用抓取时的姿态（不强制转回
+        place_keep_grasp_orientation=true 时放置沿用抓取时的倾角（不强制转回
         place_pose 的 rpy）：GraspNet 斜抓时若摆放被掰回竖直，物体会跟着歪同样
-        角度，落地就倒；保持抓取姿态才能原样放回。
+        角度，落地就倒；保持抓取倾角才能原样放回。
+
+        place_lock_yaw=true 时再把末端 yaw 锁定为 place_pose 的 yaw：只绕 base Z
+        旋转当前抓取姿态，保留抓取倾角不变，但让夹爪/物体的水平朝向固定为正放。
         """
         v = [float(x) for x in self.g('place_pose')]
         T = np.eye(4)
         T[:3, :3] = rpy_to_matrix(math.radians(v[3]), math.radians(v[4]), math.radians(v[5]))
         T[:3, 3] = v[:3]
         if T_grasp_tcp is not None and bool(self.g('place_keep_grasp_orientation')):
-            T[:3, :3] = np.asarray(T_grasp_tcp[:3, :3], dtype=np.float64).copy()
+            R_place = np.asarray(T_grasp_tcp[:3, :3], dtype=np.float64).copy()
+            if bool(self.g('place_lock_yaw')):
+                # 把当前抓取姿态绕 base +Z 旋转到与 place_pose 的 yaw 一致；
+                # 绕竖直轴旋转不会改变抓取倾角（物体仍保持竖直/原倾角）。
+                dyaw = wrap_angle(yaw_of(T) - yaw_of(R_place))
+                c, s_ = math.cos(dyaw), math.sin(dyaw)
+                Rz = np.array([[c, -s_, 0.0],
+                               [s_, c, 0.0],
+                               [0.0, 0.0, 1.0]], dtype=np.float64)
+                R_place = Rz @ R_place
+            T[:3, :3] = R_place
         if T_grasp_tcp is not None and bool(self.g('place_z_follow_grasp')):
             inset = float(self.g('finger_tip_offset_m')) - float(self.g('tcp_offset_z_m'))
             floor_z = (float(self.g('table_z_m')) + inset

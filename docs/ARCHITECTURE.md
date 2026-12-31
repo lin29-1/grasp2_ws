@@ -260,6 +260,8 @@ Piper 是 6-DoF U-R-S 球腕结构：
 ### 6.1 规划阶段的安全检查
 
 - 目标倾角 ≤ `max_tilt_deg`；
+- 放置姿态：`place_keep_grasp_orientation=true` 时保留抓取倾角；`place_lock_yaw=true` 时
+  再绕 base Z 将末端 yaw 对齐到 `place_pose` 的 yaw（固定正放，不改变抓取倾角）；
 - TCP 与法兰都在 `ws_box`；
 - 目标最低指尖不穿桌；
 - 默认直达模式下，抓取/抬升/放置的 IK 与碰撞检查全部由 MoveIt 完成；若 MoveIt

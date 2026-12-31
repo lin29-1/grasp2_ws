@@ -32,6 +32,8 @@ from grasp2_demo.math_utils import (  # noqa: E402
     flange_from_tcp,
     rpy_to_matrix,
     tcp_from_grasp,
+    wrap_angle,
+    yaw_of,
 )
 from grasp2_demo.vision_node import load_hand_eye  # noqa: E402
 
@@ -250,6 +252,35 @@ def check_planning():
     node.joints_fb = ready.copy()
     node.joints_mono = 1.0e30
     try:
+        # 放置姿态：保留抓取倾角，但把末端 yaw 锁定到 place_pose 的 yaw（正放）。
+        from rclpy.parameter import Parameter
+        node.set_parameters([
+            Parameter('place_keep_grasp_orientation', Parameter.Type.BOOL, True),
+            Parameter('place_lock_yaw', Parameter.Type.BOOL, True),
+        ])
+        T_grasp_yaw = _tcp_pose([0.30, 0.00, 0.10], yaw_deg=37.0, tilt_deg=25.0)
+        T_place_yaw = node._place_tcp_matrix(T_grasp_yaw)
+        R_place_pose = rpy_to_matrix(
+            *[math.radians(a) for a in node.g('place_pose')[3:]])
+        yaw_err = abs(wrap_angle(yaw_of(T_place_yaw) - yaw_of(R_place_pose)))
+        tilt_err = abs(approach_tilt_deg(T_place_yaw) - approach_tilt_deg(T_grasp_yaw))
+        assert yaw_err < 1e-6, f'放置 yaw 未锁定到 place_pose: 误差 {math.degrees(yaw_err):.2f}°'
+        assert tilt_err < 1e-6, f'放置时抓取倾角未保留: 误差 {tilt_err:.4f}°'
+        print(f'[OK] 放置姿态：yaw 锁定到 place_pose，保留抓取倾角 '
+              f'{approach_tilt_deg(T_grasp_yaw):.1f}°')
+
+        # 解锁 yaw 时应保留抓取原始 yaw（用于对比 place_lock_yaw 的作用）。
+        node.set_parameters([Parameter('place_lock_yaw', Parameter.Type.BOOL, False)])
+        T_place_free = node._place_tcp_matrix(T_grasp_yaw)
+        free_yaw_err = abs(wrap_angle(yaw_of(T_place_free) - yaw_of(T_grasp_yaw)))
+        assert free_yaw_err < 1e-6, 'place_lock_yaw=false 时不应改写抓取 yaw'
+
+        # 恢复默认，避免影响后续 _build_plan 用例的放置姿态。
+        node.set_parameters([
+            Parameter('place_keep_grasp_orientation', Parameter.Type.BOOL, False),
+            Parameter('place_lock_yaw', Parameter.Type.BOOL, True),
+        ])
+
         cases = [
             ('垂直顶抓', [0.30, 0.00, 0.10], 0.0, 0.0, 0.05),
             ('斜抓30度', [0.32, 0.05, 0.12], 20.0, 30.0, 0.05),
